@@ -1,0 +1,59 @@
+# .github/workflows/build.yml
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:          # lets you trigger builds manually from the UI
+    inputs:
+      build_type:
+        description: 'Build type'
+        required: true
+        default: 'debug'
+        type: choice
+        options: [debug, release]
+  release:
+    types: [published]        # triggers when you publish a GitHub Release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        type: [debug, release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: gradle
+
+      # Official Gradle action — handles caching automatically, faster than setup-java alone
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Build ${{ matrix.type }} APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "${{ matrix.type }}" = "release" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+            ./gradlew assembleRelease
+          else
+            ./gradlew assembleDebug
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.type }}-${{ github.sha }}
+          path: app/build/outputs/apk/${{ matrix.type }}/*.apk
+
+      # Attach APK to the GitHub Release automatically
+      - uses: softprops/action-gh-release@v2
+        if: github.event_name == 'release'
+        with:
+          files: app/build/outputs/apk/${{ matrix.type }}/*.apk
